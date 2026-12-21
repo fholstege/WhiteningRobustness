@@ -33,6 +33,25 @@ THEORY_PLOT_NAMES = ("theorem2_confirmation", "proposition2_confirmation")
 
 
 def included_plots() -> set[Path]:
+    # The submission excludes the manuscript. Keep checking every output
+    # in a clean checkout as well as when the LaTeX source is available.
+    if not MANUSCRIPT.is_file():
+        plots = ROOT / "plots"
+        return {
+            PAPER_OUTPUT / "decision_boundaries.png",
+            PAPER_OUTPUT / "performance_vs_q_over_n_updated.png",
+            PAPER_OUTPUT / "performance_empirical_n1000.png",
+            *(PAPER_OUTPUT / f"current_{name}.png" for name in THEORY_PLOT_NAMES),
+            plots / "group_accuracy_main.png",
+            plots / "group_accuracy_appendix.png",
+            plots / "spectrum_main.png",
+            plots / "comparison_worst_group_accuracy.png",
+            plots / "comparison_equal_group_accuracy.png",
+            plots / "simplicity_comparison.png",
+            plots / "no_spurious_group_class_accuracy.png",
+            plots / "whitening_estimators_group_accuracy.png",
+            plots / "performance_by_gamma.png",
+        }
     source = MANUSCRIPT.read_text(encoding="utf-8")
     names = re.findall(r"\\includegraphics(?:\[[^]]*\])?\{([^}]+\.png)\}", source)
     return {(MANUSCRIPT.parent / name).resolve() for name in names}
@@ -194,7 +213,7 @@ def main() -> None:
     expected_count = 14 if args.add_theory_plots else 12
     if len(expected) != expected_count:
         raise RuntimeError(
-            f"Expected {expected_count} manuscript PNGs, found {len(expected)} in {MANUSCRIPT}. "
+            f"Expected {expected_count} manuscript PNGs, found {len(expected)} in the figure list. "
             "Update this script when manuscript figures change."
         )
     if not args.dry_run:
@@ -202,7 +221,7 @@ def main() -> None:
         if missing:
             raise RuntimeError("Missing manuscript figure(s): " + ", ".join(map(str, missing)))
     print(f"\n{'Would regenerate' if args.dry_run else 'Regenerated'} "
-          f"all {len(expected)} PNGs included by {MANUSCRIPT.relative_to(ROOT)}.")
+          f"all {len(expected)} paper PNGs.")
 
 
 if __name__ == "__main__":

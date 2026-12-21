@@ -5,24 +5,30 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
-.env/
+.env
+.env.*
+!.env.example
 .venv/
 *.egg-info/
 .ipynb_checkpoints/
 
 # Large or locally generated inputs required only at reproduction time.
 # Obtain datasets, checkpoints, and embedding bundles separately.
-models/*
-artifacts/*
+models/
+checkpoints/
+artifacts/
 data/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.npy
+*.npz
+*.pkl
 
 # Experiment outputs and rendered figures.
 results/
-results/*
-results_check/
-results_paper/
-results_paper_v_2/
-results_frozen/
+/results_*/
 plots/
 
 # Paper drafts, Overleaf exports, local notes, and compiled LaTeX artifacts.
@@ -43,9 +49,12 @@ tmp/
 
 # Editor and developer-local files.
 .vscode/
+.serena/
+.idea/
 
-# Keep only the smoke tests needed to validate paper regeneration.
+# Keep the submission smoke tests.
 tests/*
+!tests/test_finetuning.py
 !tests/test_cifar10.py
 !tests/test_regenerate_results_paper.py
 

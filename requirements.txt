@@ -12,3 +12,7 @@ torch>=2.6,<3
 torchvision>=0.21,<1
 tqdm>=4.66,<5
 transformers>=4.56,<5
+
+# DeBERTa-v3 tokenizer for regenerating MultiNLI features.
+sentencepiece>=0.2,<1
+protobuf>=4,<7

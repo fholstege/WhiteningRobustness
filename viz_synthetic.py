@@ -9,6 +9,9 @@ This writes decision boundaries and sample-size-specific performance curves to
 ``plots/synthetic``. Coefficient confirmations for Theorem 2 and Proposition 2
 are written only when the report contains the corresponding validation rows.
 Performance figures include ERM, standardization, and whitening by default.
+Use ``--empirical-performance-only --performance-n-train 1000`` to regenerate
+only the empirical-whitening comparison, with the same worst-group (left)
+and equal-group (right) accuracy panels as the main performance figure.
 
 Run ``synthetic_sweep.py`` to write all editable gamma values to one report,
 without theorem/proposition checks. Then generate all figures with::
@@ -1194,6 +1197,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     gamma.add_argument("--gamma-comparison-only", action="store_true",
                        help="Render only the gamma comparison from a combined sweep report.")
+    gamma.add_argument(
+        "--empirical-performance-only", action="store_true",
+        help="Render only the empirical-whitening worst-group/equal-group comparison.",
+    )
     parser.add_argument("--overwrite", action="store_true")
     return parser.parse_args(argv)
 
@@ -1201,6 +1208,25 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     report = load_report(args.results)
+    if args.empirical_performance_only:
+        configure_plot_style()
+        n_train = (
+            min(int(row["n_train"]) for row in report["results"])
+            if args.performance_n_train is None else args.performance_n_train
+        )
+        figure = plot_performance(
+            report, methods=("identity", "whiten"), n_train=n_train,
+        )
+        try:
+            paths = save_figure(
+                figure, Path(args.output_dir) / f"performance_empirical_n{n_train}",
+                formats=args.formats, overwrite=args.overwrite,
+            )
+        finally:
+            plt.close(figure)
+        for path in paths:
+            print(path)
+        return
     if args.gamma_reports or args.gamma_comparison_only:
         extra = (
             [load_report(path) for path in args.gamma_reports]

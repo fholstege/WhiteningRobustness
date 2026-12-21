@@ -1,181 +1,156 @@
 # Whitening representations
 
-This repository evaluates whether fitting a linear prediction head after
-standardization or whitening makes fine-tuned representations less reliant on
-spurious correlations. The manuscript compares identity preprocessing,
-coordinate-wise standardization, and whitening with matched ridge selection.
+Code for [Whitening Improves Robustness to Spurious Correlations in Linear Probes](https://arxiv.org/abs/2609.39177).
 
-## Reproducing the paper results
+## Quick example
 
-Use the following order after obtaining the data and checkpoints described in
-[Data and checkpoints](#data-and-checkpoints). Each step writes the inputs for
-the next one. Run the commands from the repository root.
+After [setup](#setup-and-verification), try whitening random data without any downloads.
 
-### 1. Create the fine-tuned representations
+```python
+import numpy as np
+from whitening_core import WhiteningTransform
 
-Use the paper’s fine-tuned checkpoints and export fixed train, validation,
-and test embedding bundles with `gather_embeddings.py` or the original
-training code. The result regenerator takes these bundles as inputs and
-re-fits the linear probes. See [the control experiments](#control-experiments)
-for their additional representation bundles.
+# Generate 1,200 samples with 10 features, two of them correlated.
+rng = np.random.default_rng(42)
+X = rng.normal(size=(1200, 10))
+X[:, 1] += 2 * X[:, 0]
+X_train, X_test = X[:1000], X[1000:]
 
-### 2. Regenerate all paper-result JSON files
+# Fit on training data only and apply the same transform to both splits.
+whitener = WhiteningTransform().fit(X_train)
+Z_train = whitener.transform(X_train)
+Z_test = whitener.transform(X_test)
 
-Install the evaluation, plotting, and embedding dependencies. A virtual
-environment keeps the commands below isolated.
+print(np.allclose(np.cov(Z_train, rowvar=False), np.eye(10), atol=1e-5))  # True
+```
+
+## Setup and verification
+
+Run from the repository root with Python 3.11. Keep the environment name `.env` for the plotting scripts.
 
 ```bash
-python -m venv .env
+python3.11 -m venv .env
 .env/bin/python -m pip install -r requirements.txt
-```
-
-Then generate the complete paper result set:
-
-```bash
-.env/bin/python regenerate_results_paper.py --overwrite --workers 4
-```
-
-This reproduces the experiments in `writing/iclr2027/main_v2.tex`: the
-six benchmark representation families, the DFR/AFR/NeuronTune comparisons,
-the two controls, and the main and appendix synthetic sweeps. It writes
-30 JSON reports under `results_paper/`. Pass `--overwrite` to replace an
-existing report.
-
-To rerun only the controls or only the synthetic experiments:
-
-```bash
-.env/bin/python regenerate_results_paper.py --section controls --workers 4
-.env/bin/python regenerate_results_paper.py --section synthetic --workers 4
-```
-
-The synthetic reports use `gamma=5` for the main experiment and
-`gamma=0.5, 1, 3` for the appendix, with 100 matched simulations per
-condition. Both use the same sample size and random seeds.
-
-To also regenerate the synthetic theory-validation report required by the two
-optional theory figures, run:
-
-```bash
-.env/bin/python regenerate_results_paper.py --overwrite --workers 4 \
-  --include-theory-checks
-```
-
-You can inspect the exact output plan without running experiments:
-
-```bash
+.env/bin/python -m pytest -q tests/test_cifar10.py tests/test_regenerate_results_paper.py tests/test_finetuning.py
 .env/bin/python regenerate_results_paper.py --dry-run
+.env/bin/python regenerate_paper_plots.py --dry-run
 ```
 
-To test a full regeneration without replacing the manuscript results, choose
-another directory explicitly, for example `--results-dir results_paper_test`.
+The dry runs need no datasets or checkpoints.
 
-### 3. Regenerate the manuscript figures
+## Synthetic experiments only
 
-Once the JSON files exist, render every standard PNG used by the manuscript:
+These sweeps run from a clean checkout. The separate results directory
+avoids conflicts with a later full run.
 
 ```bash
+.env/bin/python regenerate_results_paper.py --section synthetic --workers 4 \
+  --results-dir results_synthetic
+.env/bin/python viz_synthetic.py results_synthetic/synthetic_gamma_sweep.json \
+  --output-dir plots/synthetic_fin
+.env/bin/python viz_synthetic.py results_synthetic/synthetic_gamma_appendix.json \
+  --gamma-comparison-only --output-dir plots
+```
+
+## Full paper reproduction
+
+Place the fine-tuned embeddings in `artifacts/embeddings/` and the matching
+linear heads for AFR and NeuronTune in `artifacts/last_layers/`. Both use
+the same directory structure, e.g. `WB/resnet50/seed_001/`. See the
+[reproduction script](regenerate_results_paper.py) for the required runs.
+
+If you only have raw data, start with
+[data setup](#data-setup) and [fine-tuning](#fine-tuning).
+
+```bash
+.env/bin/python regenerate_results_paper.py --workers 4
 .env/bin/python regenerate_paper_plots.py
 ```
 
-For the optional theory figures, use the theory report generated in step 2:
+The first command writes reports to `results_paper/`. Add `--overwrite` to
+replace existing reports. The second reads the reports and embeddings and
+overwrites 12 figures in `plots/`. For all 14 figures, add
+`--include-theory-checks` to the first command and `--add-theory-plots` to the second.
+
+## Fine-tuning
+
+After [data setup](#data-setup), use `plan` to list the required runs. Run each train/export pair separately.
 
 ```bash
-.env/bin/python regenerate_paper_plots.py --add-theory-plots
+.env/bin/python paper_inputs.py plan
+.env/bin/python paper_inputs.py train --family WB/resnet50 --seed 1
+.env/bin/python paper_inputs.py export --family WB/resnet50 --seed 1
+.env/bin/python paper_inputs.py check --family WB/resnet50 --seed 1
 ```
 
-The plotting script checks that the required result reports are present and
-that the comparison aggregation uses the paper's restricted AFR gamma grid.
+Before full evaluation, run `.env/bin/python paper_inputs.py check` to validate all exported embeddings and heads.
 
-## Data and checkpoints
+## Data setup
 
-Large data, checkpoints, embedding bundles, results, and figures are ignored
-by Git. They must be downloaded or transferred separately before reproduction.
-Place them at the following locations (or pass the equivalent explicit paths
-to the extraction/training tools):
+Prepare the datasets you need from the following sources.
 
-| Item | Expected location | Used for |
-| --- | --- | --- |
-| Custom Waterbirds-95 source pickle | `data/WB/data_WB_95.pkl` | Waterbirds fine-tuning and embedding export |
-| CelebA images and metadata | `data/CelebA/` | CelebA fine-tuning and embedding export |
-| Cached MultiNLI features and metadata | `data/multiNLI/` | MultiNLI fine-tuning and embedding export |
-| Fine-tuned model checkpoints | `models/` | Recreating representation seeds |
-| Saved final linear heads | `artifacts/last_layers/` | Warm starts and paper-result provenance |
-| NumPy representation bundles | `artifacts/embeddings/` | `regenerate_results_paper.py` |
+### Waterbirds
 
-An embedding bundle contains memory-mappable `X`, `y`, and `g` arrays for the
-train, validation, and test splits plus `manifest.json`. The evaluator reads
-only these NumPy bundles; it never reads PyTorch checkpoint files at runtime.
-Each paper bundle must contain the correct dataset, representation, and seed
-named in `regenerate_results_paper.py`.
+For the original experiment, use `data/WB/data_WB_95.pkl`. The [public split](https://github.com/kohpangwei/group_DRO#waterbirds) has different validation backgrounds. `reconstruct95` produces different pixels and should only be used for a new run.
 
-### Waterbirds protocol
+To build the control or reconstruct WB-95, extract [CUB](https://data.caltech.edu/records/65de6-vp158)
+and [masks](https://data.caltech.edu/records/w9d68-gec53) into
+`data/WB/orig/{CUB_200_2011,segmentations}/`. Then run
 
-Use the project's custom Waterbirds-95 construction rather than treating the
-downloaded benchmark split as final. We create a version in which the target
-and background are spuriously correlated in the validation set as well as in
-the training set. The resulting `data/WB/data_WB_95.pkl` is the required input
-to fine-tuning and embedding export; do not replace it with an unmodified
-Waterbirds validation split when reproducing the paper.
+```bash
+.env/bin/python -m pip install requests pyarrow==19.0.1
+.env/bin/python -m finetuning.download_places
+# Only if the original pickle is unavailable. Choose a background seed.
+.env/bin/python -m finetuning.waterbirds reconstruct95 --background-seed 1
+# Uses the WB-95 validation and test tensors unchanged.
+.env/bin/python -m finetuning.waterbirds control
+```
 
-The repository does not redistribute datasets or fine-tuned checkpoints.
-Download the original [Waterbirds data](https://github.com/kohpangwei/group_DRO/tree/master/dataset_scripts),
-[CelebA](https://mmlab.ie.cuhk.edu.hk/projects/CelebA.html), and
-[MultiNLI](https://cims.nyu.edu/~sbowman/multinli/) releases, or obtain the
-corresponding project-data archive. Follow each source's terms of use.
-`gather_embeddings.py --help` lists the supported data-path and checkpoint
-overrides for exporting bundles.
+The control writes `data/WB/data_WB_50.pkl`. Backgrounds come from [Places365](https://huggingface.co/datasets/ljnlonoljpiljm/places365-256px). The current Waterbirds loader applies no additional crop or flip during training. The paper describes augmentation, and the original checkpoint metadata does not record that setting.
+
+### CelebA
+
+Download `img_align_celeba.zip`, `list_attr_celeba.txt` and
+`list_eval_partition.txt` from [CelebA](https://mmlab.ie.cuhk.edu.hk/projects/CelebA.html)
+into `data/CelebA/`. Extract the images and build the metadata from the official
+attributes and splits. Skip the Python step if you already have the project CSV.
+
+```bash
+unzip -jn data/CelebA/img_align_celeba.zip '*.jpg' -d data/CelebA/images
+.env/bin/python -m finetuning.prepare_data celeba
+```
+
+### MultiNLI
+
+Place [GLUE MNLI](https://gluebenchmark.com/tasks/) `train.tsv`, `dev_matched.tsv`
+and `dev_mismatched.tsv` in `data/multiNLI/MNLI/`. Use the [Group DRO split](https://github.com/kohpangwei/group_DRO/tree/master/dataset_metadata/multinli)
+and build the missing token caches. Skip either tokenizer if its original
+`data/multiNLI/multiNLI_<model>_features/` cache is already present.
+
+```bash
+curl -fL https://raw.githubusercontent.com/kohpangwei/group_DRO/master/dataset_metadata/multinli/metadata_random.csv -o data/multiNLI/metadata_random.csv
+.env/bin/python -m finetuning.prepare_data bert
+.env/bin/python -m finetuning.prepare_data debertav3
+```
+
+Use the original token caches for exact inputs.
+
+### CIFAR-10
+
+The fine-tuning script automatically downloads [CIFAR-10](https://www.cs.toronto.edu/~kriz/cifar.html)
+into `data/CIFAR10/` through torchvision. The paper trains on all 50,000 training examples. Export uses a fixed stratified 45,000/5,000 probe training/validation split (seed 0).
 
 ## Control experiments
 
-Use ImageNet-pretrained ResNet-50 backbones fine-tuned on the corresponding
-task. The regenerator expects these NumPy bundles:
-
-| Control | Bundle directory | Representation seeds | Validation selection |
-| --- | --- | --- | --- |
-| Waterbirds without background correlation | `artifacts/embeddings/WB_no_spurious/resnet50/` | 1–5 | Class-balanced accuracy |
-| CIFAR-10 | `artifacts/embeddings/CIFAR10/resnet50/` | 0–2 | Balanced log loss |
-
-Use the original decorrelated Waterbirds split, where background is
-independent of class in training. For CIFAR-10, use the fixed seed-0,
-stratified 45,000/5,000 training/validation split of the official training
-set and the official 10,000-image test set. The split seed is independent
-of the backbone seeds. Set the CIFAR-10 evaluation group IDs equal to the
-class labels.
-
-If you have the original trusted PyTorch embedding exports, convert them
-before running the regenerator:
+Use ImageNet-pretrained ResNet-50 backbones fine-tuned on Waterbirds without background correlation and CIFAR-10. The full reproduction commands include both controls. To reproduce them separately, run
 
 ```bash
-.env/bin/python prepare_wb_no_spurious.py
-.env/bin/python prepare_cifar10_finetuned.py
-```
-
-The Waterbirds converter reads archives under
-`artifacts/embeddings/WB/resnet50_no_spurious/`. The CIFAR-10 converter
-expects the legacy seed directories at its bundle directory above and
-replaces them in place after validating all seeds. It uses the split indices
-from `artifacts/embeddings/CIFAR10/resnet50_imagenet_v2/default/`; create that
-reference bundle with `gather_embeddings.py --dataset cifar10` if needed.
-The reference bundle supplies only the split and label order.
-
-`--section controls` writes one sweep and one selected result per control.
-The plot uses paired differences within representation seed, with 95%
-confidence intervals. To render it on its own:
-
-```bash
+.env/bin/python regenerate_results_paper.py --section controls --workers 4
 .env/bin/python viz.py --plot-type no-spurious --overwrite
 ```
 
-If you regenerated results in a separate directory, give that directory to
-`viz.py --control-results-dir`.
+## License
 
-## Verification
-
-Run the test suite after changing code or before a full reproduction:
-
-```bash
-.env/bin/python -m pytest
-```
-
-For a quick configuration check that does not fit models, use the result
-regenerator's `--dry-run` option shown above.
+The project code uses the [BSD 3-Clause License](LICENSE).
+[`utils_glue.py`](utils_glue.py) retains its [Apache 2.0 license](LICENSE-APACHE-2.0.txt).
+Datasets and model weights have separate terms.
